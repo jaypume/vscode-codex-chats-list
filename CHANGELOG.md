@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.20.0
+
+### Added
+
+- Show workspace Git repositories with zero conversations in By Repository, with a shortcut to start a conversation from the context menu.
+
+### Fixed
+
+- Group local Git conversations and manual assignments with the same repository after a remote is configured. Preserve project pins and visibility preferences.
+- Respect the project's expansion preference when its first conversations finish loading.
+
 ## 1.19.0
 
 ### Added

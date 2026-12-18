@@ -96,7 +96,7 @@ class CodexChatsListView implements vscode.Disposable {
   private chats: Chat[] = [];
   private complete = false;
   private previousRows = '';
-  private projects: WorkspaceProjects = { roots: [], remotes: new Set(), gitDirectories: new Set() };
+  private projects: WorkspaceProjects = { roots: [], remotes: new Set(), gitDirectories: new Map() };
   private repositoryProjects?: WorkspaceProjects;
   private candidates?: {
     source: Chat[];
@@ -107,7 +107,6 @@ class CodexChatsListView implements vscode.Disposable {
     groups: ProjectGroup[];
   };
   private workspaceRepositories = new Map<string, WorkspaceRepository>();
-  private workspaceTargets = new Map<string, RepositoryTarget>();
   private checkingRepositories = false;
   private repositoryRefreshQueued = false;
   private forceRepositoryPaths = false;
@@ -181,21 +180,25 @@ class CodexChatsListView implements vscode.Disposable {
     const targets = new Map<string, RepositoryTarget>();
     const [remotes, directories] = await Promise.all([
       findRepositories(roots, (folder, remote) => targets.set(pathKey(folder), { kind: 'remote', remote })),
-      Promise.all(roots.map(root => inspectDirectory(root))),
+      Promise.all(roots.map(root => inspectDirectory(root, true))),
     ]);
     if (this.disposed || generation !== this.workspaceGeneration) return;
+    const workspaceGit = new Map<string, string | undefined>();
     roots.forEach((root, index) => {
       const directory = directories[index];
+      if (directory?.kind !== 'git') return;
       const key = pathKey(root);
-      if (directory?.kind === 'git' && !targets.has(key)) targets.set(key, directory);
+      const target = targets.get(key);
+      workspaceGit.set(pathKey(directory.common), target?.kind === 'remote' ? target.remote : undefined);
+      if (!target) targets.set(key, directory);
     });
-    this.workspaceTargets = targets;
     this.workspaceRepositories = remotes;
     this.repositoryProjects = undefined;
     this.projects = {
       roots,
       remotes: new Set(remotes.keys()),
-      gitDirectories: new Set(directories.flatMap(dir => dir.kind === 'git' ? [pathKey(dir.common)] : [])),
+      gitDirectories: workspaceGit,
+      targets,
     };
     this.render();
     this.refreshRepositories(forcePaths);
@@ -220,7 +223,7 @@ class CodexChatsListView implements vscode.Disposable {
         if (active()) this.render();
       }, INDEX_STEP_MS);
     };
-    void this.repositories.refresh(this.chats, this.workspaceRepositories, active, updated, force, this.assignmentRemotes())
+    void this.repositories.refresh(this.chats, this.workspaceRepositories, active, updated, force, this.repositorySources())
       .catch(() => {})
       .finally(() => {
         this.checkingRepositories = false;
@@ -293,15 +296,14 @@ class CodexChatsListView implements vscode.Disposable {
     return undefined;
   }
 
-  private assignmentRemotes(): string[] {
-    return [...(this.assignments?.targets.values() ?? [])].flatMap(target =>
-      target.kind === 'remote' ? [target.remote] : []);
+  private repositorySources() {
+    return { gitDirectories: this.projects.gitDirectories, assignments: this.assignments?.targets };
   }
 
   async moveConversation(node?: TreeNode): Promise<void> {
     const assignments = this.assignments;
     if (this.disposed || !assignments || node?.kind !== 'chat') return;
-    const view = this.repositories.presentation(this.chats, this.workspaceRepositories, this.assignmentRemotes());
+    const view = this.repositories.presentation(this.chats, this.workspaceRepositories, this.repositorySources());
     const remoteTarget = (remote: string): RepositoryTarget => {
       const match = view.get(remote);
       return {
@@ -314,6 +316,10 @@ class CodexChatsListView implements vscode.Disposable {
     const others: Choice[] = [];
     const seen = new Set<string>();
     const add = (target: RepositoryTarget, workspace = false) => {
+      if (target.kind === 'git') {
+        const match = view.get(`git:${pathKey(target.common)}`);
+        if (match) target = remoteTarget(match.remote);
+      }
       const identity = target.kind === 'remote' ? target.githubKey ?? `remote:${target.remote}` : `git:${pathKey(target.common)}`;
       if (seen.has(identity)) return;
       seen.add(identity);
@@ -328,7 +334,7 @@ class CodexChatsListView implements vscode.Disposable {
     if (active) folders.unshift(active);
     for (const folder of folders) {
       const root = hostPath(folder.uri);
-      const target = root && this.workspaceTargets.get(pathKey(root));
+      const target = root && this.projects.targets?.get(pathKey(root));
       if (target) add(target.kind === 'remote' ? remoteTarget(target.remote) : target, true);
     }
     for (const chat of this.chats) {
@@ -476,6 +482,7 @@ class CodexChatsListView implements vscode.Disposable {
   async deleteConversations(node: TreeNode | undefined): Promise<void> {
     const history = this.history;
     if (!node || node.kind === 'more' || !history || this.disposed || this.deleting) return;
+    if (node.kind === 'project' && !node.group.chats.length) return;
     if (node.kind === 'project' && !history.complete) {
       void vscode.window.showInformationMessage(t('deleteWaitingForIndex'));
       return;
@@ -838,8 +845,9 @@ class CodexChatsListView implements vscode.Disposable {
       const chats = recent ? filterTitles(visible.slice(0, this.pageSize), this.search) : visible;
       const pinned = this.pins.has('project', group.key, group.preferenceAliases);
       const visibleLimit = this.search ? undefined : (this.projectLimits.get(group.key) ?? this.pageSize);
-      return chats.length ? [{
-        ...group, chats, pinned, hidden, visibleLimit, latestConversationAt: chats[0]!.recencyAt,
+      const emptyRepository = !group.chats.length && !this.search && (!this.hiddenOnly || hidden);
+      return chats.length || emptyRepository ? [{
+        ...group, chats, pinned, hidden, visibleLimit, latestConversationAt: chats[0]?.recencyAt ?? 0,
       }] : [];
     });
     if (this.error) this.view.message = this.error;
@@ -858,7 +866,7 @@ class CodexChatsListView implements vscode.Disposable {
     if (chats === this.chats && this.repositoryProjects) return this.repositoryProjects;
     const projects = {
       ...this.projects, assignments: this.assignments?.targets,
-      repositoryView: this.repositories.presentation(chats, this.workspaceRepositories, this.assignmentRemotes()),
+      repositoryView: this.repositories.presentation(chats, this.workspaceRepositories, this.repositorySources()),
     };
     if (chats === this.chats) this.repositoryProjects = projects;
     return projects;

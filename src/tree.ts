@@ -57,8 +57,9 @@ function conversationCount(count: number): string {
 export const projectCountDecorations = {
   provideFileDecoration(uri: vscode.Uri) {
     if (uri.scheme !== DATE_SCHEME || !uri.path.startsWith(PROJECT_ACTIVITY_PATH)) return undefined;
-    const count = Number(uri.path.slice(PROJECT_ACTIVITY_PATH.length));
-    if (!Number.isSafeInteger(count) || count < 1) return undefined;
+    const value = uri.path.slice(PROJECT_ACTIVITY_PATH.length);
+    const count = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(count)) return undefined;
     return new vscode.FileDecoration(String(Math.min(count, MAX_BADGE_COUNT)));
   },
 } satisfies vscode.FileDecorationProvider;
@@ -222,20 +223,24 @@ export class ChatTree
     const hidden = node.hidden ? '.hidden' : '';
     if (node.kind === 'project') {
       const { group } = node;
+      const empty = !group.chats.length;
+      const state = node.expanded
+        ? vscode.TreeItemCollapsibleState.Expanded
+        : vscode.TreeItemCollapsibleState.Collapsed;
       const item = new vscode.TreeItem(
         group.name,
-        node.expanded
-          ? vscode.TreeItemCollapsibleState.Expanded
-          : vscode.TreeItemCollapsibleState.Collapsed,
+        empty ? vscode.TreeItemCollapsibleState.None : state,
       );
-      item.id = `${prefix}project:${group.key}`;
+      // A leaf's cached collapse state must not override expansion when history arrives.
+      item.id = `${prefix}${empty ? 'emptyProject' : 'project'}:${group.key}`;
       const projectIcon = group.current
         ? this.currentIcon
         : group.unknown
           ? unknownFolderIcon
           : folderIcon;
       item.iconPath = node.hidden ? hiddenProjectIcon : node.pinned ? this.pinnedIcon : projectIcon;
-      item.contextValue = (node.pinned ? 'pinnedProject' : 'project') + hidden;
+      item.contextValue =
+        (node.pinned ? 'pinnedProject' : 'project') + (empty ? '.empty' : '') + hidden;
       const count = conversationCount(group.chats.length);
       const { inlineDate, timestamp } = this.setActivityBadges(
         item,

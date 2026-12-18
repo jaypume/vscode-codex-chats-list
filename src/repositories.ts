@@ -4,8 +4,14 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import { findRepositories, type WorkspaceRepository } from './git';
-import { isRecord, type Chat } from './model';
+import {
+  findRepositories,
+  inspectDirectory,
+  repositoryRemotes,
+  type GitDirectory,
+  type WorkspaceRepository,
+} from './git';
+import { chatTarget, isRecord, pathKey, type Chat, type WorkspaceProjects } from './model';
 
 const exec = promisify(execFile);
 const DAY = 86_400_000;
@@ -30,6 +36,23 @@ export interface RepositoryPresentation {
   checkout?: string;
   current: boolean;
   preferenceAliases?: readonly string[];
+}
+
+type RepositorySources = Partial<Pick<WorkspaceProjects, 'assignments' | 'gitDirectories'>>;
+
+function localRepositories(chats: readonly Chat[], sources: RepositorySources) {
+  const locals = new Map<string, GitDirectory>();
+  for (const chat of chats) {
+    const target = chatTarget(chat, sources);
+    if (target?.kind === 'git') locals.set(pathKey(target.common), target);
+  }
+  return locals;
+}
+
+function assignmentRemotes(sources: RepositorySources) {
+  return [...(sources.assignments?.values() ?? [])].flatMap((target) =>
+    target.kind === 'remote' ? [target.remote] : [],
+  );
 }
 
 function githubMetadata(value: unknown): GitHubIdentity | undefined {
@@ -118,6 +141,7 @@ async function collect<T>(
 /** Enrich the indexed remotes and paths independently of Codex history sync. */
 export class RepositoryCatalog {
   private readonly identities = new Map<string, CachedIdentity>();
+  private readonly localCheckouts = new Map<string, { checkedAt: number; remote?: string }>();
   private readonly checkouts = new Map<
     string,
     { checkedAt: number; remotes: Map<string, WorkspaceRepository> }
@@ -166,9 +190,9 @@ export class RepositoryCatalog {
     active: () => boolean,
     changed: () => void,
     forcePaths: boolean,
-    additionalRemotes: Iterable<string> = [],
+    sources: RepositorySources = {},
   ): Promise<void> {
-    const remotes = new Set([...workspace.keys(), ...additionalRemotes]);
+    const remotes = new Set([...workspace.keys(), ...assignmentRemotes(sources)]);
     const paths = new Set<string>();
     for (const chat of chats) {
       if (!chat.repository) continue;
@@ -181,6 +205,19 @@ export class RepositoryCatalog {
       if (active() && this.identities.size) changed();
     }
     await Promise.all([
+      collect(localRepositories(chats, sources), active, async ([common, local]) => {
+        if (sources.gitDirectories?.has(common)) return;
+        const previous = this.localCheckouts.get(common);
+        if (!forcePaths && previous && Date.now() - previous.checkedAt < CHECKOUT_TTL) return;
+        const directory = await inspectDirectory(local.root);
+        let remote: string | undefined;
+        if (directory.kind === 'git' && pathKey(directory.common) === common) {
+          const [origin, upstream] = await repositoryRemotes(local.root);
+          remote = origin ?? upstream;
+        }
+        this.localCheckouts.set(common, { checkedAt: Date.now(), remote });
+        if (active() && previous?.remote !== remote) changed();
+      }),
       collect(remotes, active, async (remote) => {
         if (!GITHUB_REPO.test(remote)) return;
         const previous = this.identities.get(remote);
@@ -231,7 +268,7 @@ export class RepositoryCatalog {
   presentation(
     chats: readonly Chat[],
     workspace: ReadonlyMap<string, WorkspaceRepository>,
-    additionalRemotes: Iterable<string> = [],
+    sources: RepositorySources = {},
   ): Map<string, RepositoryPresentation> {
     const names = new Map<number, CachedIdentity>();
     const canonical = new Map<string, CachedIdentity>();
@@ -275,7 +312,24 @@ export class RepositoryCatalog {
         break;
       }
     }
-    const remotes = new Set([...workspace.keys(), ...additionalRemotes]);
+    const remotes = new Set([...workspace.keys(), ...assignmentRemotes(sources)]);
+    const locals = new Map(sources.gitDirectories);
+    for (const [common, directory] of localRepositories(chats, sources)) {
+      if (locals.has(common)) continue;
+      const remote = this.localCheckouts.get(common)?.remote;
+      if (!remote) continue;
+      locals.set(common, remote);
+      const key = groupKey(remote);
+      if (!historical.has(key)) historical.set(key, { root: directory.root, recencyAt: 0 });
+    }
+    for (const [common, remote] of locals) {
+      if (!remote) continue;
+      remotes.add(remote);
+      const key = groupKey(remote);
+      const keys = aliases.get(key) ?? new Set<string>();
+      keys.add(`git:${common}`);
+      aliases.set(key, keys);
+    }
     for (const chat of chats) {
       if (chat.repository) remotes.add(chat.repository);
     }
@@ -292,6 +346,9 @@ export class RepositoryCatalog {
       };
       result.set(remote, entry);
       if (identity && !result.has(key)) result.set(key, entry);
+    }
+    for (const [common, remote] of locals) {
+      if (remote) result.set(`git:${common}`, result.get(remote)!);
     }
     return result;
   }

@@ -34,7 +34,9 @@ const byGroupName = new Intl.Collator(undefined, { sensitivity: 'base', numeric:
 export interface WorkspaceProjects {
   roots: string[];
   remotes: ReadonlySet<string>;
-  gitDirectories: ReadonlySet<string>;
+  /** Shared Git directory to primary remote, or undefined for a local-only repository. */
+  gitDirectories: ReadonlyMap<string, string | undefined>;
+  targets?: ReadonlyMap<string, RepositoryTarget>;
   repositoryView?: ReadonlyMap<string, RepositoryPresentation>;
   assignments?: ReadonlyMap<string, RepositoryTarget>;
 }
@@ -74,18 +76,21 @@ export function uniquePaths(paths: string[]): string[] {
   return [...new Map(paths.map(value => [pathKey(value), value])).values()];
 }
 
-function inWorkspace(chat: Chat, roots: ReadonlySet<string>, workspace: WorkspaceProjects, grouping: Grouping): boolean {
-  if (grouping === 'repository') {
-    const target = workspace.assignments?.get(chat.id);
-    if (target?.kind === 'git') return workspace.gitDirectories.has(pathKey(target.common));
-    if (target?.kind === 'remote') return assignedRemote(target, workspace).current;
-    if (chat.repository) return workspace.remotes.has(chat.repository) || Boolean(workspace.repositoryView?.get(chat.repository)?.current);
-    if (chat.directory?.kind === 'git') return workspace.gitDirectories.has(pathKey(chat.directory.common));
-  }
-  return roots.has(pathKey(chat.cwd));
+export function chatTarget(chat: Chat, workspace: Pick<WorkspaceProjects, 'assignments'>): RepositoryTarget | undefined {
+  const assigned = workspace.assignments?.get(chat.id);
+  if (assigned) return assigned;
+  if (chat.repository) return { kind: 'remote', remote: chat.repository };
+  return chat.directory?.kind === 'git' ? chat.directory : undefined;
 }
 
-function assignedRemote(target: Extract<RepositoryTarget, { kind: 'remote' }>, workspace: WorkspaceProjects): RepositoryPresentation {
+function projectIdentity(target: RepositoryTarget, workspace: WorkspaceProjects): Omit<RepositoryPresentation, 'remote'> & { remote?: string } {
+  if (target.kind === 'git') {
+    const common = pathKey(target.common);
+    const key = `git:${common}`;
+    return workspace.repositoryView?.get(key) ?? {
+      key, checkout: target.root, current: workspace.gitDirectories.has(common),
+    };
+  }
   const remote = workspace.repositoryView?.get(target.remote);
   const key = target.githubKey ?? `remote:${target.remote}`;
   const verified = target.githubKey ? workspace.repositoryView?.get(target.githubKey) : remote;
@@ -100,10 +105,11 @@ export function selectChats(
   chats: Chat[], workspace: WorkspaceProjects, scope: Scope, grouping: Grouping, showFolders: boolean, search: string,
 ): Chat[] {
   const roots = new Set(workspace.roots.map(pathKey));
-  const selected = chats.filter(chat =>
-    (scope === 'all' || inWorkspace(chat, roots, workspace, grouping))
-    && (showFolders || chat.repository || chat.hasGit || chat.directory?.kind !== 'folder'
-      || (grouping === 'repository' && workspace.assignments?.has(chat.id))));
+  const selected = chats.filter(chat => {
+    const target = grouping === 'repository' ? chatTarget(chat, workspace) : undefined;
+    if (!showFolders && !target && !chat.repository && !chat.hasGit && chat.directory?.kind === 'folder') return false;
+    return scope === 'all' || (target ? projectIdentity(target, workspace).current : roots.has(pathKey(chat.cwd)));
+  });
   return filterTitles(selected, search)
     .sort((a, b) => b.recencyAt - a.recencyAt || a.id.localeCompare(b.id));
 }
@@ -130,33 +136,38 @@ export function filterTitles(chats: Chat[], search: string): Chat[] {
 
 /** Group before rendering and disambiguate projects with the same folder basename. */
 export function groupChats(chats: Chat[], roots: string[], grouping: Grouping = 'folder',
-  workspace: WorkspaceProjects = { roots, remotes: new Set(), gitDirectories: new Set() },
+  workspace: WorkspaceProjects = { roots, remotes: new Set(), gitDirectories: new Map() },
   order?: GroupOrder,
 ): ProjectGroup[] {
   const rootKeys = new Set(workspace.roots.map(pathKey));
   const groups = new Map<string, ProjectGroup>();
-  for (const chat of chats) {
-    const target = grouping === 'repository' ? workspace.assignments?.get(chat.id) : undefined;
-    const savedRemote = grouping === 'repository' ? chat.repository : undefined;
-    const repository = target?.kind === 'remote' ? assignedRemote(target, workspace)
-      : !target && savedRemote ? workspace.repositoryView?.get(savedRemote) : undefined;
-    const remote = repository?.remote ?? (!target ? savedRemote : undefined);
-    const local = target?.kind === 'git' ? target
-      : grouping === 'repository' && !remote && chat.directory?.kind === 'git' ? chat.directory : undefined;
-    const cwd = local?.root ?? chat.cwd;
-    const key = repository?.key ?? (remote ? `remote:${remote}` : local ? `git:${pathKey(local.common)}` : pathKey(cwd));
+  function project(target: RepositoryTarget | undefined, folder: string, unknown = false) {
+    const repository = target && projectIdentity(target, workspace);
+    const remote = repository?.remote;
+    const cwd = repository?.checkout ?? remote ?? folder;
+    const key = repository?.key ?? pathKey(folder);
     let group = groups.get(key);
     if (!group) {
       const normalized = (remote ?? cwd).replace(/\\/g, '/').replace(/\/$/, '');
-      const unknown = grouping === 'repository' && !remote && !local && chat.directory?.kind !== 'folder' && !chat.hasGit;
       group = {
-        key, name: normalized.split('/').at(-1) || cwd, cwd: repository?.checkout ?? remote ?? cwd,
-        current: inWorkspace(chat, rootKeys, workspace, grouping),
+        key, name: normalized.split('/').at(-1) || cwd, cwd,
+        current: repository?.current ?? rootKeys.has(pathKey(folder)),
         ...(remote ? { repository: remote, preferenceAliases: repository?.preferenceAliases } : {}),
         ...(unknown ? { unknown: true } : {}), chats: [],
       };
       groups.set(key, group);
     }
+    return group;
+  }
+  if (grouping === 'repository') {
+    for (const target of workspace.targets?.values() ?? []) {
+      project(target, target.kind === 'git' ? target.root : target.remote);
+    }
+  }
+  for (const chat of chats) {
+    const target = grouping === 'repository' ? chatTarget(chat, workspace) : undefined;
+    const unknown = grouping === 'repository' && !target && chat.directory?.kind !== 'folder' && !chat.hasGit;
+    const group = project(target, chat.cwd, unknown);
     group.chats.push(chat);
     if (group.unknown && (chat.hasGit || chat.directory?.kind === 'folder')) group.unknown = false;
   }
@@ -167,7 +178,7 @@ export function groupChats(chats: Chat[], roots: string[], grouping: Grouping = 
 
 export function sortProjectGroups<T extends ProjectGroup>(groups: T[], order?: GroupOrder): T[] {
   return groups.sort((a, b) => {
-    const byActivity = b.chats[0]!.recencyAt - a.chats[0]!.recencyAt;
+    const byActivity = (b.chats[0]?.recencyAt ?? -1) - (a.chats[0]?.recencyAt ?? -1);
     if (!order) return Number(b.current) - Number(a.current) || byActivity || a.cwd.localeCompare(b.cwd);
     return (order === 'recent' ? byActivity : 0) || byGroupName.compare(a.name, b.name) || a.key.localeCompare(b.key);
   });

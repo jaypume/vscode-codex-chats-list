@@ -55,7 +55,7 @@ async function git(folder: string, ...args: string[]): Promise<string> {
   }
 }
 
-export async function inspectDirectory(folder: string): Promise<Directory> {
+export async function inspectDirectory(folder: string, preferCheckout = false): Promise<Directory> {
   try {
     if (!(await stat(folder)).isDirectory()) return { kind: 'unknown' };
     const { stdout } = await exec(
@@ -69,7 +69,8 @@ export async function inspectDirectory(folder: string): Promise<Directory> {
     const commonPath = path.resolve(folder, common);
     return {
       kind: 'git',
-      root: path.basename(commonPath) === '.git' ? path.dirname(commonPath) : root,
+      root:
+        !preferCheckout && path.basename(commonPath) === '.git' ? path.dirname(commonPath) : root,
       common: commonPath,
     };
   } catch (error) {
@@ -83,7 +84,7 @@ export async function inspectDirectory(folder: string): Promise<Directory> {
   }
 }
 
-async function repositoryRemotes(folder: string): Promise<(string | undefined)[]> {
+export async function repositoryRemotes(folder: string): Promise<(string | undefined)[]> {
   const remotes = await Promise.all([
     git(folder, 'remote', 'get-url', 'origin'),
     git(folder, 'remote', 'get-url', 'upstream'),

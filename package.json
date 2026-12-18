@@ -1,7 +1,7 @@
 {
   "name": "codex-chats-list",
   "displayName": "Codex Chats List",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "private": true,
   "description": "Browse Codex conversations by project and continue in the official Codex sidebar or editor.",
   "categories": [
@@ -266,7 +266,7 @@
       "view/item/context": [
         {
           "command": "codexChatsList.newConversation",
-          "when": "view == codexChatsList.list && viewItem =~ /^(project|pinnedProject)(\\.hidden)?$/",
+          "when": "view == codexChatsList.list && viewItem =~ /^(project|pinnedProject)(\\.empty)?(\\.hidden)?$/",
           "group": "1_item@0"
         },
         {
@@ -281,17 +281,17 @@
         },
         {
           "command": "codexChatsList.pin",
-          "when": "view == codexChatsList.list && viewItem =~ /^(project|chat)(\\.hidden)?(\\.assigned)?$/",
+          "when": "view == codexChatsList.list && viewItem =~ /^(project|chat)(\\.empty)?(\\.hidden)?(\\.assigned)?$/",
           "group": "1_item@1"
         },
         {
           "command": "codexChatsList.unpin",
-          "when": "view == codexChatsList.list && viewItem =~ /^(pinnedProject|pinnedChat)(\\.hidden)?(\\.assigned)?$/",
+          "when": "view == codexChatsList.list && viewItem =~ /^(pinnedProject|pinnedChat)(\\.empty)?(\\.hidden)?(\\.assigned)?$/",
           "group": "1_item@1"
         },
         {
           "command": "codexChatsList.hide",
-          "when": "view == codexChatsList.list && viewItem =~ /^(project|chat|pinnedProject|pinnedChat)(\\.assigned)?$/",
+          "when": "view == codexChatsList.list && viewItem =~ /^(project|chat|pinnedProject|pinnedChat)(\\.empty)?(\\.assigned)?$/",
           "group": "1_item@2"
         },
         {

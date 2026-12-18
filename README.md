@@ -28,7 +28,9 @@ Browse Codex conversations by project, then continue in the official Codex sideb
 | Delete conversations | Right-click a conversation or project group and choose **Delete Conversations…**. Confirm permanent deletion in Codex. Project deletion covers all indexed conversations in the group, including those excluded by the current filters. |
 | Load and refresh | Each project initially shows up to 20 conversations. Change this in **Conversations Per Project** (`codexChatsList.conversationsPerProject`). Use **Load more conversations** at the bottom of a project to show more from the index. **Reset Conversation List Lengths** or restarting VS Code restores the configured limit. **Refresh Conversations** checks recent activity. |
 
-With **By Repository**, the current scope matches either the workspace repository’s `origin` or `upstream`. A matching remote also finds conversations from moved checkouts. Local repositories with no remote group under their Git root.
+**By Repository** shows the Git repository for each workspace folder, even when it has no conversations. Right-click a repository marked **0** to start a conversation there. Empty non-Git folders are skipped.
+
+The current scope matches either `origin` or `upstream`. Opening the same repository from another workspace or a subfolder shows the same conversations. Linked worktrees share a Git directory. After you add a remote, choose **Refresh Conversations** to include earlier local conversations and manual assignments in the same group. Repositories with the same name stay separate unless their identities match.
 
 GitHub repository IDs also group conversations across repository renames. Repository details prefer a matching checkout in the current workspace, followed by the most recent verified checkout. Conversation tooltips show the original path. GitHub metadata is cached locally. The extension uses an existing GitHub CLI login for private repositories and can look up public repositories without signing in.
 

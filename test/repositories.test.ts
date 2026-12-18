@@ -40,22 +40,36 @@ test('a cached GitHub ID merges remote aliases, retains old pins, and prefers a 
     const repository = new RepositoryCatalog(storage);
     await repository.refresh(chats, new Map(), () => true, () => {}, false);
     const workspace = new Map<string, WorkspaceRepository>([[current, { key: current, root: '/workspace/wiki' }]]);
-    const view = repository.presentation(chats, workspace);
+    const directory = { kind: 'git' as const, root: '/workspace/wiki', common: '/workspace/wiki/.git' };
+    const gitDirectories = new Map([[directory.common, current]]);
+    const assignments = new Map([['thread-assigned', directory]]);
+    const view = repository.presentation(chats, workspace, { gitDirectories, assignments });
     expect(view.get(old)).toMatchObject({
       key: 'github:123', remote: current, current: true, checkout: '/workspace/wiki',
-      preferenceAliases: expect.arrayContaining([`remote:${old}`, `remote:${current}`]),
+      preferenceAliases: expect.arrayContaining([`remote:${old}`, `remote:${current}`, `git:${directory.common}`]),
     });
     expect(repository.presentation(chats, new Map()).get(old)?.checkout).toBe(valid);
     expect(repository.presentation([chats[0]!], new Map()).get(old)?.checkout).toBeUndefined();
     const projects = {
       roots: ['/workspace/wiki'], remotes: new Set(workspace.keys()),
-      gitDirectories: new Set<string>(), repositoryView: view,
+      gitDirectories, assignments, repositoryView: view,
     };
     const filtered = selectChats(chats, projects, 'current', 'repository', true, '');
     expect(filtered.map(item => item.id)).toEqual(['thread-old', 'thread-checkout']);
     const groups = groupChats(chats, [], 'repository', projects);
     expect(groups.map(group => group.key)).toEqual(['github:123', 'github:456']);
     expect(groups[0]?.chats.map(item => item.cwd)).toEqual([missing, valid]);
+    const localHistory = [
+      ...chats,
+      { id: 'thread-local', title: 'Local', cwd: directory.root, directory, recencyAt: 4 },
+      chat('thread-assigned', missing, unrelated, 5),
+    ];
+    const merged = selectChats(localHistory, projects, 'current', 'repository', true, '');
+    expect(groupChats(merged, [], 'repository', projects)).toMatchObject([{
+      key: 'github:123', chats: [
+        { id: 'thread-assigned' }, { id: 'thread-local' }, { id: 'thread-old' }, { id: 'thread-checkout' },
+      ],
+    }]);
   } finally {
     await rm(storage, { recursive: true, force: true });
   }

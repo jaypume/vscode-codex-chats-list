@@ -335,6 +335,23 @@ test('local Git resolves Current through its common directory with the folder fi
   const item = fixture.tree.getChildren()[0]!;
   expect(fixture.tree.getTreeItem(item)).toMatchObject({ id: 'project:git:/fixture/.git' });
   expect(item).toMatchObject({ group: { chats: [{ id: 'thread-local' }] } });
+  mocks.promptScope.mockImplementationOnce(async options => options.find(option => option.label === 'Choose Repository Folder…'));
+  mocks.chooseFolder.mockResolvedValueOnce([{ fsPath: '/another' }]);
+  mocks.inspectDirectory.mockResolvedValueOnce({ kind: 'git', root: '/another', common: '/another/.git' });
+  await fixture.run('moveToRepository', fixture.tree.getChildren(item)[0]);
+  const empty = fixture.tree.getChildren()[0]!;
+  const row = fixture.tree.getTreeItem(empty);
+  expect(row).toMatchObject({ contextValue: 'project.empty', collapsibleState: 0 });
+  expect(row.id).not.toBe(fixture.tree.getTreeItem(item).id);
+  expect(projectCountDecorations.provideFileDecoration(row.resourceUri!)?.badge).toBe('0');
+  expect(fixture.tree.provideFileDecoration(row.resourceUri!)).toBeUndefined();
+  await fixture.search('Local work');
+  expect(fixture.tree.getChildren()).toEqual([]);
+  await fixture.run('clearSearch');
+  await fixture.run('hide', empty);
+  expect(fixture.tree.getChildren()).toEqual([]);
+  await fixture.run('toggleHidden');
+  expect(fixture.tree.getTreeItem(fixture.tree.getChildren()[0]!)).toMatchObject({ contextValue: 'project.empty.hidden' });
 });
 
 test.each([
