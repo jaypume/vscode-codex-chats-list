@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.19.0
+
+### Added
+
+- Show workspace repositories first in Move to Repository, with the active file's project selected by default.
+
 ## 1.18.0
 
 ### Added

@@ -101,17 +101,26 @@ export async function projectNameForDirectory(folder: string): Promise<string> {
 
 export async function findRepositories(
   folders: string[],
+  onCheckout?: (folder: string, key: string) => void,
 ): Promise<Map<string, WorkspaceRepository>> {
-  const roots = new Set(
-    await Promise.all(folders.map((folder) => git(folder, 'rev-parse', '--show-toplevel'))),
+  const roots = new Map<string, string[]>();
+  const checkouts = await Promise.all(
+    folders.map((folder) => git(folder, 'rev-parse', '--show-toplevel')),
   );
-  roots.delete('');
+  folders.forEach((folder, index) => {
+    const root = checkouts[index];
+    if (!root) return;
+    const members = roots.get(root) ?? [];
+    members.push(folder);
+    roots.set(root, members);
+  });
   const matches = new Map<string, WorkspaceRepository>();
   const upstreams: [string, WorkspaceRepository][] = [];
-  for (const root of roots) {
+  for (const [root, members] of roots) {
     const [origin, upstream] = await repositoryRemotes(root);
     const key = origin ?? upstream;
     if (!key) continue;
+    for (const folder of members) onCheckout?.(folder, key);
     const repository = { key, root };
     if (origin && !matches.has(origin)) matches.set(origin, repository);
     if (upstream) upstreams.push([upstream, repository]);

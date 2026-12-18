@@ -22,7 +22,7 @@ Browse Codex conversations by project, then continue in the official Codex sideb
 | Sort all projects | In **All projects**, open the view's **…** menu and choose **Sort Projects**. Sort by name or by the most recent conversation. |
 | Pin a project or conversation | Right-click a project group or conversation and choose **Pin** or **Unpin**. Pinned groups come first. Pinned conversations come first within their group. |
 | Hide or restore items | Right-click a project group or conversation and choose **Hide**. Use **… → Toggle Hidden Items View** to find hidden items and right-click **Unhide** to restore them. |
-| Assign a conversation | Right-click a conversation and choose **Move to Repository…**. Pick a known repository or choose a Git folder. In **By Repository**, Current and All follow the assignment. Use **Restore Automatic Grouping** to clear it. |
+| Assign a conversation | Right-click a conversation and choose **Move to Repository…**. Workspace repositories appear first with ➡️. Press Enter to pick the first one, or choose another repository or Git folder. Use **Restore Automatic Grouping** to undo the move. |
 | Rename a conversation | Right-click a conversation and choose **Rename Conversation…**. Enter a title to update the conversation in Codex and in the project list. |
 | Start a conversation in a folder | Right-click a project group or an Explorer folder and choose **New Codex Conversation Here**. If the recorded directory is unavailable, choose a folder. The conversation takes its title from the Git repository or folder and opens in the official Codex sidebar. |
 | Delete conversations | Right-click a conversation or project group and choose **Delete Conversations…**. Confirm permanent deletion in Codex. Project deletion covers all indexed conversations in the group, including those excluded by the current filters. |
@@ -40,7 +40,7 @@ The index stores conversation IDs and the metadata needed for the list, such as 
 
 The sort order is saved per workspace. Pins and hidden items are shared by windows on the same VS Code profile and extension host.
 
-Manual assignments apply to the extension's repository view and are shared by windows using the same Codex source. Folder grouping and conversation tooltips retain the original working directory. Opening an assigned conversation resumes the same Codex thread.
+In a multi-root workspace, the active file’s repository comes first, followed by the other repositories in workspace order. Manual assignments apply to both Current and All in **By Repository** and are shared by windows using the same Codex source. Folder grouping and conversation tooltips retain the original working directory. Opening an assigned conversation resumes the same Codex thread.
 
 ## Preview
 

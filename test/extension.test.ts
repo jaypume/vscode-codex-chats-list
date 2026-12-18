@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type * as vscode from 'vscode';
-import type { Directory, WorkspaceRepository } from '../src/git';
+import type { Directory, findRepositories } from '../src/git';
 import type { Chat, ChatPage, Grouping, GroupOrder, Scope } from '../src/model';
 import { projectCountDecorations, type ChatTree, type TreeNode } from '../src/tree';
 
@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   inspectDirectory: vi.fn<(cwd: string) => Promise<Directory>>(),
   checkThread: vi.fn<(id: string) => Promise<Chat | undefined>>(),
   deleteThread: vi.fn<(id: string) => Promise<void>>(),
-  findRepositories: vi.fn<(roots: string[]) => Promise<Map<string, WorkspaceRepository>>>(),
+  findRepositories: vi.fn<typeof findRepositories>(),
   dispose: vi.fn(),
   construct: vi.fn(),
   createTree: vi.fn<(id: string, options: vscode.TreeViewOptions<TreeNode>) => vscode.TreeView<TreeNode>>(),
@@ -238,10 +238,13 @@ test('all commands use the fork namespace and open focuses the fork view', async
 });
 
 test('each range, grouping, title search and folder filter uses the same indexed history', async () => {
-  mocks.findRepositories.mockResolvedValue(new Map([
-    ['github.com/me/app', { key: 'github.com/me/app', root: '/fixture' }],
-    ['github.com/team/app', { key: 'github.com/me/app', root: '/fixture' }],
-  ]));
+  mocks.findRepositories.mockImplementation(async (_roots, onCheckout) => {
+    onCheckout?.('/fixture', 'github.com/me/app');
+    return new Map([
+      ['github.com/me/app', { key: 'github.com/me/app', root: '/fixture' }],
+      ['github.com/team/app', { key: 'github.com/me/app', root: '/fixture' }],
+    ]);
+  });
   mocks.list.mockResolvedValueOnce({
     chats: [
       { id: 'thread-fork', cwd: '/moved/app', title: 'Fork migration', recencyAt: 2, repository: 'github.com/me/app' },
@@ -290,7 +293,11 @@ test('each range, grouping, title search and folder filter uses the same indexed
     .find(node => node.kind === 'chat' && node.chat.id === id);
   const groupFor = (id: string) => fixture.tree.getChildren().find(node =>
     node.kind === 'project' && node.group.chats.some(chat => chat.id === id));
-  mocks.promptScope.mockImplementationOnce(async options => options.find(option => option.description === 'github.com/me/app'));
+  mocks.promptScope.mockImplementationOnce(async options => {
+    expect(options[0]).toMatchObject({ label: '➡️ Current project · app', description: 'github.com/me/app' });
+    expect(options.filter(item => item.description === 'github.com/me/app')).toHaveLength(1);
+    return options[0];
+  });
   await fixture.run('moveToRepository', conversation('thread-folder'));
   expect(groupFor('thread-folder')).toMatchObject({ group: { key: 'remote:github.com/me/app' } });
   expect(fixture.tree.getTreeItem(conversation('thread-folder')!).tooltip).toContain('Path: /fixture');
@@ -301,7 +308,7 @@ test('each range, grouping, title search and folder filter uses the same indexed
 
   mocks.inspectDirectory.mockImplementationOnce(async () => ({ kind: 'git', root: '/fresh', common: '/fresh/.git' }));
   mocks.findRepositories.mockResolvedValueOnce(new Map());
-  mocks.promptScope.mockImplementationOnce(async options => options[0]);
+  mocks.promptScope.mockImplementationOnce(async options => options.find(item => item.label === 'Choose Repository Folder…'));
   mocks.chooseFolder.mockResolvedValueOnce([{ fsPath: '/fresh' }]);
   await fixture.run('moveToRepository', conversation('thread-folder'));
   expect(conversation('thread-folder')).toBeUndefined();

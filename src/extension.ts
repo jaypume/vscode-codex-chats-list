@@ -107,6 +107,7 @@ class CodexChatsListView implements vscode.Disposable {
     groups: ProjectGroup[];
   };
   private workspaceRepositories = new Map<string, WorkspaceRepository>();
+  private workspaceTargets = new Map<string, RepositoryTarget>();
   private checkingRepositories = false;
   private repositoryRefreshQueued = false;
   private forceRepositoryPaths = false;
@@ -177,11 +178,18 @@ class CodexChatsListView implements vscode.Disposable {
   async updateWorkspace(forcePaths = false): Promise<void> {
     const generation = ++this.workspaceGeneration;
     const roots = await workspaceRoots();
+    const targets = new Map<string, RepositoryTarget>();
     const [remotes, directories] = await Promise.all([
-      findRepositories(roots),
+      findRepositories(roots, (folder, remote) => targets.set(pathKey(folder), { kind: 'remote', remote })),
       Promise.all(roots.map(root => inspectDirectory(root))),
     ]);
     if (this.disposed || generation !== this.workspaceGeneration) return;
+    roots.forEach((root, index) => {
+      const directory = directories[index];
+      const key = pathKey(root);
+      if (directory?.kind === 'git' && !targets.has(key)) targets.set(key, directory);
+    });
+    this.workspaceTargets = targets;
     this.workspaceRepositories = remotes;
     this.repositoryProjects = undefined;
     this.projects = {
@@ -301,22 +309,39 @@ class CodexChatsListView implements vscode.Disposable {
         githubKey: match?.key.startsWith('github:') ? match.key : undefined,
       };
     };
-    const choices = new Map<string, vscode.QuickPickItem & { target: RepositoryTarget }>();
-    const add = (target: RepositoryTarget) => {
+    type Choice = vscode.QuickPickItem & { target: RepositoryTarget };
+    const current: Choice[] = [];
+    const others: Choice[] = [];
+    const seen = new Set<string>();
+    const add = (target: RepositoryTarget, workspace = false) => {
       const identity = target.kind === 'remote' ? target.githubKey ?? `remote:${target.remote}` : `git:${pathKey(target.common)}`;
+      if (seen.has(identity)) return;
+      seen.add(identity);
       const location = target.kind === 'remote' ? target.remote : target.root;
-      const label = location.replace(/\\/g, '/').split('/').at(-1) || location;
-      choices.set(identity, { label, description: location, target });
+      const name = location.replace(/\\/g, '/').split('/').at(-1) || location;
+      const label = workspace ? `➡️ ${t('current')} · ${name}` : name;
+      (workspace ? current : others).push({ label, description: location, target });
     };
-    for (const repo of this.workspaceRepositories.values()) add(remoteTarget(repo.key));
+    const editor = vscode.window.activeTextEditor;
+    const active = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri);
+    const folders = [...(vscode.workspace.workspaceFolders ?? [])];
+    if (active) folders.unshift(active);
+    for (const folder of folders) {
+      const root = hostPath(folder.uri);
+      const target = root && this.workspaceTargets.get(pathKey(root));
+      if (target) add(target.kind === 'remote' ? remoteTarget(target.remote) : target, true);
+    }
     for (const chat of this.chats) {
       if (chat.repository) add(remoteTarget(chat.repository));
       else if (chat.directory?.kind === 'git') add(chat.directory);
     }
-    for (const target of assignments.targets.values()) add(target);
+    for (const target of assignments.targets.values()) {
+      add(target.kind === 'remote' && !target.githubKey ? remoteTarget(target.remote) : target);
+    }
     const options: (vscode.QuickPickItem & { target?: RepositoryTarget })[] = [
+      ...current,
       { label: t('chooseRepositoryFolder'), alwaysShow: true },
-      ...[...choices.values()].sort((a, b) => a.label.localeCompare(b.label)
+      ...others.sort((a, b) => a.label.localeCompare(b.label)
         || (a.description ?? '').localeCompare(b.description ?? '')),
     ];
     const selected = await vscode.window.showQuickPick(options, { title: t('moveRepository'), matchOnDescription: true });
